@@ -1,0 +1,332 @@
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib import colors, animation
+from matplotlib.patches import Rectangle
+import random
+
+
+class IntersectionAutomaton:
+    def __init__(self, size=50, density=0.3, turn_ratio=0.5):
+        self.size = size
+        self.density = density
+        self.turn_ratio = turn_ratio
+
+       
+        self.roads = np.zeros((size, size), dtype=int)
+        # Горизонтальные дороги (строка 24 и 25)
+        self.roads[24, :] = 1
+        self.roads[25, :] = 1
+        # Вертикальные дороги (столбец 24 и 25)
+        self.roads[:, 24] = 1
+        self.roads[:, 25] = 1
+
+    
+        self.cars = np.zeros((size, size), dtype=int)
+        self.car_types = np.zeros((size, size), dtype=int)  # 0 - прямо (красный), 1 - налево (синий)
+        self.prev_positions = {}  # Для отслеживания предыдущих позиций автомобилей
+        self.initialize_cars()
+
+        # Статистика
+        self.flow_history = []
+
+    def initialize_cars(self):
+        """Инициализация автомобилей на дорогах с заданной плотностью"""
+        road_positions = []
+
+        
+        for i in range(self.size):
+            for j in range(self.size):
+                if self.roads[i, j] == 1:
+                    road_positions.append((i, j))
+
+      
+        num_cars = int(self.density * len(road_positions))
+        car_positions = random.sample(road_positions, num_cars)
+
+        for pos in car_positions:
+            i, j = pos
+            self.cars[i, j] = 1
+          
+            if random.random() < self.turn_ratio:
+                self.car_types[i, j] = 1  # Синий - поворачивает налево
+            else:
+                self.car_types[i, j] = 0  # Красный - едет прямо
+            # Сохраняем начальную позицию
+            self.prev_positions[(i, j)] = (i, j)
+
+    def get_next_position(self, i, j):
+        """Определяет следующую позицию для автомобиля с учетом правил перекрестка"""
+        # Определяем направление движения на основе позиции
+        if i == 24:  # Верхняя горизонтальная дорога (движение слева направо)
+            if j == 24:  # Подъезд к перекрестку сверху
+                if self.car_types[i, j] == 1:  # Поворот налево
+                    # Проверяем возможность поворота (должна быть свободна клетка слева от вертикальной дороги)
+                    if i > 0 and self.cars[i - 1, j] == 0:
+                        return i - 1, j
+                    else:
+                        return i, j  
+                else:  
+                    next_j = (j + 1) % self.size
+                    if self.cars[i, next_j] == 0:
+                        return i, next_j
+                    else:
+                        return i, j
+            else:
+                next_j = (j + 1) % self.size
+                if self.cars[i, next_j] == 0:
+                    return i, next_j
+                else:
+                    return i, j
+
+        elif i == 25:  
+            if j == 25:  
+                if self.car_types[i, j] == 1:  
+                   
+                    if i < self.size - 1 and self.cars[i + 1, j] == 0:
+                        return i + 1, j
+                    else:
+                        return i, j
+                else:  
+                    next_j = (j - 1) % self.size
+                    if self.cars[i, next_j] == 0:
+                        return i, next_j
+                    else:
+                        return i, j
+            else:
+                next_j = (j - 1) % self.size
+                if self.cars[i, next_j] == 0:
+                    return i, next_j
+                else:
+                    return i, j
+
+        elif j == 24: 
+            if i == 25:  
+                if self.car_types[i, j] == 1:  
+                  
+                    if j > 0 and self.cars[i, j - 1] == 0:
+                        return i, j - 1
+                    else:
+                        return i, j
+                else:  
+                    next_i = (i - 1) % self.size
+                    if self.cars[next_i, j] == 0:
+                        return next_i, j
+                    else:
+                        return i, j
+            else:
+                next_i = (i - 1) % self.size
+                if self.cars[next_i, j] == 0:
+                    return next_i, j
+                else:
+                    return i, j
+
+        elif j == 25: 
+            if i == 24: 
+                if self.car_types[i, j] == 1: 
+                    
+                    if j < self.size - 1 and self.cars[i, j + 1] == 0:
+                        return i, j + 1
+                    else:
+                        return i, j
+                else: 
+                    next_i = (i + 1) % self.size
+                    if self.cars[next_i, j] == 0:
+                        return next_i, j
+                    else:
+                        return i, j
+            else:
+                next_i = (i + 1) % self.size
+                if self.cars[next_i, j] == 0:
+                    return next_i, j
+                else:
+                    return i, j
+
+        return i, j  
+
+    def update(self):
+        """Обновляет состояние автомата на один шаг"""
+        new_cars = np.zeros((self.size, self.size), dtype=int)
+        new_car_types = np.zeros((self.size, self.size), dtype=int)
+        new_prev_positions = {}
+
+        # Сначала обрабатываем перекресток (клетки 24,24; 24,25; 25,24; 25,25)
+        intersection_cells = [(24, 24), (24, 25), (25, 24), (25, 25)]
+
+       
+        cars_to_intersection = []
+        for i in range(self.size):
+            for j in range(self.size):
+                if self.cars[i, j] == 1:
+                    next_i, next_j = self.get_next_position(i, j)
+                    if (next_i, next_j) in intersection_cells:
+                        cars_to_intersection.append((i, j, next_i, next_j))
+
+        # Обрабатываем конфликты на перекрестке (правило приоритета)
+        # Автомобили на главной дороге (горизонтальные) имеют приоритет
+        horizontal_cars = [car for car in cars_to_intersection if car[0] == 24 or car[0] == 25]
+        vertical_cars = [car for car in cars_to_intersection if car[1] == 24 or car[1] == 25]
+
+      
+        for car in horizontal_cars:
+            i, j, next_i, next_j = car
+            if new_cars[next_i, next_j] == 0:  # Если целевая клетка свободна
+                new_cars[next_i, next_j] = 1
+                new_car_types[next_i, next_j] = self.car_types[i, j]
+                new_prev_positions[(next_i, next_j)] = (i, j)
+
+      
+        for car in vertical_cars:
+            i, j, next_i, next_j = car
+            if new_cars[next_i, next_j] == 0:  # Если целевая клетка свободна
+                new_cars[next_i, next_j] = 1
+                new_car_types[next_i, next_j] = self.car_types[i, j]
+                new_prev_positions[(next_i, next_j)] = (i, j)
+
+       
+        remaining_cars = []
+        for i in range(self.size):
+            for j in range(self.size):
+                if self.cars[i, j] == 1 and (i, j) not in [car[0:2] for car in cars_to_intersection]:
+                    remaining_cars.append((i, j))
+
+       
+        random.shuffle(remaining_cars)
+
+        for pos in remaining_cars:
+            i, j = pos
+            next_i, next_j = self.get_next_position(i, j)
+            if new_cars[next_i, next_j] == 0:
+                new_cars[next_i, next_j] = 1
+                new_car_types[next_i, next_j] = self.car_types[i, j]
+                new_prev_positions[(next_i, next_j)] = (i, j)
+
+        self.cars = new_cars
+        self.car_types = new_car_types
+        self.prev_positions = new_prev_positions
+
+       
+ 
+        N = np.sum(self.cars)  # общее количество автомобилей
+        L = np.sum(self.roads)  # общая длина дороги (количество клеток дороги)
+        ρ = N / L if L > 0 else 0
+
+        
+       
+        moved_cars = 0
+        for (i, j), (prev_i, prev_j) in self.prev_positions.items():
+            if (i, j) != (prev_i, prev_j):
+                moved_cars += 1
+
+        v_cp = moved_cars / N if N > 0 else 0
+
+     
+        J = ρ * v_cp
+
+        self.flow_history.append(J)
+
+        return J
+
+    def get_visualization_matrix(self):
+        """Создает матрицу для визуализации"""
+        vis_matrix = np.zeros((self.size, self.size))
+
+        # Фон (светло-голубой)
+        vis_matrix[:, :] = 0
+
+  
+        for i in range(self.size):
+            for j in range(self.size):
+                if self.roads[i, j] == 1:
+                    vis_matrix[i, j] = 1
+
+
+        for i in range(self.size):
+            for j in range(self.size):
+                if self.cars[i, j] == 1:
+                    if self.car_types[i, j] == 0:  # Красные (прямо)
+                        vis_matrix[i, j] = 2
+                    else:  # Синие (налево)
+                        vis_matrix[i, j] = 3
+
+        return vis_matrix
+
+
+def simulate_and_visualize(density=0.3, steps=200):
+    """Запускает симуляцию и создает анимацию"""
+    automaton = IntersectionAutomaton(density=density)
+
+    fig, ax = plt.subplots(figsize=(10, 10))
+
+
+    cmap = colors.ListedColormap(['lightblue', 'gray', 'red', 'blue'])
+    bounds = [0, 1, 2, 3, 4]
+    norm = colors.BoundaryNorm(bounds, cmap.N)
+
+    img = ax.imshow(automaton.get_visualization_matrix(), cmap=cmap, norm=norm, interpolation='nearest')
+
+
+    text = ax.text(0.02, 0.95, '', transform=ax.transAxes, fontsize=12,
+                   verticalalignment='top', bbox=dict(boxstyle='round', facecolor='white', alpha=0.8))
+
+    def animate(frame):
+        flow = automaton.update()
+        img.set_array(automaton.get_visualization_matrix())
+        text.set_text(f'Плотность: {density:.1f}\nПоток: {flow:.4f}\nШаг: {frame}/{steps}')
+        return img, text
+
+    anim = animation.FuncAnimation(fig, animate, frames=steps, interval=200, blit=True)
+
+    plt.title(f'Модель перекрестка (плотность = {density})')
+    plt.tight_layout()
+    plt.show()
+
+    return automaton.flow_history
+
+
+def fundamental_diagram():
+    """Строит фундаментальную диаграмму потока от плотности"""
+    densities = np.arange(0.1, 1.1, 0.1)  # Теперь до 1.0 включительно
+    flows = []
+
+    print("Плотность | Поток")
+    print("-----------------")
+
+    for density in densities:
+        automaton = IntersectionAutomaton(density=density)
+
+        # Прогреваем систему
+        for _ in range(100):
+            automaton.update()
+
+  
+        flow_values = []
+        for _ in range(100):
+            flow = automaton.update()
+            flow_values.append(flow)
+
+        avg_flow = np.mean(flow_values)
+        flows.append(avg_flow)
+
+        print(f"{density:.1f}      | {avg_flow:.4f}")
+
+    plt.figure(figsize=(10, 6))
+    plt.plot(densities, flows, 'bo-', linewidth=2, markersize=8)
+    plt.xlabel('Плотность (ρ)')
+    plt.ylabel('Поток (J)')
+    plt.title('Фундаментальная диаграмма транспортного потока\nJ = ρ × v_cp')
+    plt.grid(True, alpha=0.3)
+    plt.tight_layout()
+    plt.show()
+
+
+if __name__ == "__main__":
+   
+    densities_to_show = [0.1, 0.3, 0.5, 0.8, 1.0]
+
+    for density in densities_to_show:
+        print(f"\nЗапуск анимации для плотности {density}")
+        flow_history = simulate_and_visualize(density=density, steps=100)
+
+
+    print("\nПостроение фундаментальной диаграммы...")
+    fundamental_diagram()
